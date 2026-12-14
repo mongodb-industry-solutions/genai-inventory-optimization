@@ -33,7 +33,7 @@
     "@leafygreen-ui/tooltip": "^13.0.9",
     "@leafygreen-ui/typography": "^20.1.3",
     "mongodb": "^7.9.0",
-    "next": "^15.5.25",
+    "next": "^15.5.29",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
