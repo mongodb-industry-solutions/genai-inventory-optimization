@@ -99,16 +99,18 @@ export default function DataTable({ products, criteria }) {
   };
 
   const sortData = (data, results, config) => {
+    const getSortValue = (item, key) => {
+      if (key === "class") return results[item.productId]?.currentClass || "";
+      if (key === "productId" || key === "weightedScore") {
+        return item[key] ?? "";
+      }
+      return item.inventoryOptimization?.[key] ?? item[key] ?? "";
+    };
+
     return [...data].sort((a, b) => {
       const { key, direction } = config;
-      let aValue =
-        key === "class"
-          ? results[a.productId]?.currentClass || ""
-          : a[key] || "";
-      let bValue =
-        key === "class"
-          ? results[b.productId]?.currentClass || ""
-          : b[key] || "";
+      const aValue = getSortValue(a, key);
+      const bValue = getSortValue(b, key);
 
       return aValue < bValue
         ? direction === "asc"
@@ -143,7 +145,7 @@ export default function DataTable({ products, criteria }) {
       },
       ...criteria.map((c) => ({
         id: c,
-        accessorKey: c,
+        accessorFn: (row) => row.inventoryOptimization?.[c] ?? row[c],
         header: c,
         enableSorting: false,
       })),
@@ -205,12 +207,26 @@ export default function DataTable({ products, criteria }) {
     }
 
     if (columnId === "weightedScore" || criteria.includes(columnId)) {
-      return <Body>{parseFloat(cellValue).toFixed(2)}</Body>;
+      const numericValue = parseFloat(cellValue);
+      return (
+        <Body>
+          {Number.isFinite(numericValue) ? numericValue.toFixed(2) : "-"}
+        </Body>
+      );
     }
 
     if (columnId === "productId") {
+      const productName = cell.row.original.name;
+      const displayLabel =
+        typeof cellValue === "string" && /^[a-f0-9]{24,}$/i.test(cellValue)
+          ? cellValue.slice(0, 6).toUpperCase()
+          : cellValue;
+
       return (
-        <span style={{ display: "flex", alignItems: "center" }}>
+        <span
+          style={{ display: "flex", alignItems: "center" }}
+          title={productName || displayLabel}
+        >
           <IconButton aria-label="Expand row">
             <Icon
               glyph={
@@ -218,7 +234,7 @@ export default function DataTable({ products, criteria }) {
               }
             />
           </IconButton>
-          <Body>{cellValue.slice(0, 6).toUpperCase()}</Body>
+          <Body>{displayLabel}</Body>
         </span>
       );
     }

@@ -25,7 +25,7 @@ const PageLoader = dynamic(
 export default function CriteriaGenerator({
   isOpen,
   onClose,
-  setAvailableCriteria,
+  onCriteriaCreated,
 }) {
   const [prompt, setPrompt] = useState("");
   const [criteriaName, setCriteriaName] = useState("");
@@ -80,9 +80,18 @@ export default function CriteriaGenerator({
 
   const handleGenerateCriteria = async () => {
     setIsGenerating(true);
-    const criteriaField = criteriaName
-      .replace(/\s+/g, "")
-      .replace(/^\w/, (c) => c.toLowerCase());
+    const words = criteriaName
+      .replace(/[^a-zA-Z0-9\s]/g, " ")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const criteriaField = words
+      .map((word, index) =>
+        index === 0
+          ? word.charAt(0).toLowerCase() + word.slice(1)
+          : word.charAt(0).toUpperCase() + word.slice(1)
+      )
+      .join("");
 
     try {
       const response = await fetch("/api/bedrock/assignScores", {
@@ -95,7 +104,8 @@ export default function CriteriaGenerator({
       });
 
       if (!response.ok) throw new Error("Failed to generate criteria");
-      setAvailableCriteria((prev) => [...prev, criteriaField]);
+      const result = await response.json();
+      await onCriteriaCreated(result);
       onClose();
     } catch (error) {
       console.error("Error generating criteria:", error);

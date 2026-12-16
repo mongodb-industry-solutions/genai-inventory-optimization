@@ -55,11 +55,17 @@ Create a file named `.env.local` in the `app/` folder with the following content
 
 ```env
 MONGODB_URI="<your-mongodb-connection-string>" # MongoDB Atlas connection string
-DATABASE_NAME="genai_inventory_classification" # Name of the database for this app
+DATABASE_NAME="genai_inventory_classification" # Demo database (stores reviews/notes and fallback dataset)
+CORE_DATABASE_NAME="scm_core_dev" # Optional shared core database (reads/writes criteria inside product.inventoryOptimization; falls back to DATABASE_NAME.dataset if unset or unreachable)
 COMPLETION_MODEL_ID="us.anthropic.claude-haiku-4-5-20251001-v1:0" # LLM used for criteria generation
 EMBEDDING_MODEL_ID="cohere.embed-english-v3" # Embedding model used for vector generation
 AWS_REGION="us-east-1" # AWS Region for Bedrock services
+AWS_PROFILE="<your-aws-profile>" # AWS CLI SSO profile for local development
+NEXT_PUBLIC_ENV="development" # "production" uses default AWS credential chain; otherwise SSO
 ```
+
+> [!NOTE]
+> When `CORE_DATABASE_NAME` is configured, the unified data layer (`app/src/lib/dataLayer.js`) reads products from `<CORE_DATABASE_NAME>.product` and stores/reads criteria inside the nested `inventoryOptimization` subdocument (never modifying top-level core product fields). If the core database is unset, unreachable, or empty, it automatically falls back to `<DATABASE_NAME>.dataset`.
 
 > [!TIP]
 > Make sure your AWS CLI is configured and authenticated before starting the app. We recommend running `aws sso login` if using AWS SSO.

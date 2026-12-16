@@ -65,7 +65,7 @@ export async function getGeneratedCriteria(userPrompt) {
     The user will provide a prompt describing the high level reasoning of the new criteria to add.
     The definition is used to assign quantitative scores to qualitative criteria defined by the user prompt.
     Higher scores should be assigned to those items that need closer control by inventory.
-    Consider the data sources that will be used to extract the information required.
+    Consider the data sources that will be used to extract information required; note that the "reviews" collection holds pharmacy field notes, QA notices, and local market/competitor news.
 
       Here is an example of a criteria definition:
       {
@@ -200,26 +200,34 @@ export async function generateEmbedding(text) {
   }
 }
 
-export async function getCriteriaScore(criteriaDescription, reviews) {
+export async function getCriteriaScore(criteriaDescription, context) {
   const { COMPLETION_MODEL_ID } = loadEnv();
-  const reviewTexts = JSON.stringify(reviews, null, 2);
+  const isContextObject =
+    context && !Array.isArray(context) && typeof context === "object";
+  const productProfile = isContextObject ? context.product : null;
+  const notes = isContextObject ? context.notes || [] : context || [];
+  const noteTexts = JSON.stringify(notes, null, 2);
+  const productSection = productProfile
+    ? `PRODUCT PROFILE\n${JSON.stringify(productProfile, null, 2)}\n\n`
+    : "";
 
   const systemPrompt = `
-  You are an expert in inventory optimization. 
-  You are assigning a numeric score to an item based on the scoring scale of the criteria defintion.
-  Additional context is provided in the form of reviews for the item.
+  You are an expert in pharmaceutical supply chain and inventory optimization.
+  You are assigning a numeric score to a product based strictly on the scoring scale of the criteria definition.
+  Use both the product profile and the retrieved field notes, market news, and reviews as evidence.
+  Use the full range of the scoring scale to differentiate high-risk/high-priority items from low-risk/stable items instead of defaulting to the midpoint.
   The resulting score will be used to perform Multi Criteria Inventory Classification (MCIC) for ABC analysis.
   `;
 
   const userPrompt = `
-  Assign a score to the item based on the following criteria:
+  Assign a score to the product based on the following criteria:
 
   ${criteriaDescription}
 
   Use the following data as context to make an informed decision:
 
-  REVIEWS
-  ${reviewTexts}
+  ${productSection}FIELD NOTES / NEWS / REVIEWS
+  ${noteTexts}
   `;
 
   const input = {
@@ -241,7 +249,7 @@ export async function getCriteriaScore(criteriaDescription, reviews) {
     ],
     inferenceConfig: {
       maxTokens: 100,
-      temperature: 0.5,
+      temperature: 0,
     },
     toolConfig: {
       tools: [

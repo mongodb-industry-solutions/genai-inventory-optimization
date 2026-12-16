@@ -1,15 +1,13 @@
 import { NextResponse } from "next/server";
-import getMongoClientPromise, { vectorSearch } from "@/lib/mongodb";
+import {
+  getProductIds,
+  getScoringContext,
+  saveCriteriaScores,
+} from "@/lib/dataLayer";
 import { generateEmbedding, getCriteriaScore } from "@/lib/bedrock";
 
 export async function POST(req) {
   try {
-    if (!process.env.DATABASE_NAME) {
-      throw new Error('Invalid/Missing environment variable: "DATABASE_NAME"');
-    }
-
-    const database = process.env.DATABASE_NAME;
-
     const { criteriaField, criteriaDefinition } = await req.json();
 
     if (!criteriaField || !criteriaDefinition) {
@@ -19,64 +17,75 @@ export async function POST(req) {
       );
     }
 
-    // Establish MongoDB connection
-    const client = await getMongoClientPromise();
-    const db = client.db(database);
-    const datasetCollection = db.collection("dataset");
-
-    // Step 1: Fetch all products from the dataset collection
-    const products = await datasetCollection
-      .find({}, { productId: 1 })
-      .toArray();
+    // Step 1: Fetch all products via the unified Data Layer (core-first with fallback)
+    const { source, products } = await getProductIds();
 
     // Step 2: Generate embedding for the criteria definition
     const criteriaEmbedding = await generateEmbedding(criteriaDefinition);
 
-    //Step 3: Process each product in parallel
-    const updatedProducts = await Promise.all(
+    // Step 3: Process each product in parallel
+    const scoreEntries = await Promise.all(
       products.map(async (product) => {
         try {
-          // Step 3.1: Perform vector search to find top N relevant reviews
-          const relevantReviews = await vectorSearch(
+          const { _id, inventoryOptimization, ...coreFields } = product;
+          void _id;
+          const baselineMetrics =
+            inventoryOptimization && typeof inventoryOptimization === "object"
+              ? Object.fromEntries(
+                  [
+                    "annualDollarUsage",
+                    "averageUnitCost",
+                    "totalAnnualUsage",
+                    "leadTime",
+                  ]
+                    .filter((k) => k in inventoryOptimization)
+                    .map((k) => [k, inventoryOptimization[k]])
+                )
+              : {};
+          const productProfile = { ...coreFields, ...baselineMetrics };
+
+          // Step 3.1: Perform vector search to find top N relevant field notes / reviews
+          const context = await getScoringContext(
             criteriaEmbedding,
-            product.productId
+            product.productId,
+            productProfile
           );
 
-          // Step 3.2: Use LLM to score the product based on criteria and reviews
+          // Step 3.2: Use LLM to score the product based on criteria, product profile, and notes
           const criteriaScore = await getCriteriaScore(
             criteriaDefinition,
-            relevantReviews
+            context
           );
 
-          return {
-            updateOne: {
-              filter: { _id: product._id },
-              update: { $set: { [criteriaField]: criteriaScore } },
-            },
-          };
+          return [product.productId, criteriaScore];
         } catch (error) {
-          console.error(`Error processing product ${product._id}:`, error);
+          console.error(
+            `Error processing product ${product.productId}:`,
+            error
+          );
           return null;
         }
       })
     );
 
-    // Remove null values (in case some failed)
-    const bulkOperations = updatedProducts.filter((op) => op !== null);
+    const scoresByProductId = Object.fromEntries(
+      scoreEntries.filter((entry) => entry !== null)
+    );
 
-    // Step 4: Perform a bulk update in MongoDB
-    if (bulkOperations.length > 0) {
-      await datasetCollection.bulkWrite(bulkOperations);
-    }
+    // Step 4: Persist custom criteria scores under core product.inventoryOptimization (or fallback dataset)
+    await saveCriteriaScores(criteriaField, scoresByProductId, source);
 
     return NextResponse.json({
       message: "Criteria scores updated successfully!",
+      criteriaField,
+      scores: scoresByProductId,
     });
   } catch (error) {
+    const status = error.statusCode || 500;
     console.error("API Error:", error);
     return NextResponse.json(
-      { error: "Internal Server Error" },
-      { status: 500 }
+      { error: error.message || "Internal Server Error" },
+      { status }
     );
   }
 }

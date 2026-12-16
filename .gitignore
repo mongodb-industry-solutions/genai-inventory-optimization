@@ -52,3 +52,6 @@ utils/data
 policy.json
 Makefile
 task-def.json
+
+data/
+scripts/
