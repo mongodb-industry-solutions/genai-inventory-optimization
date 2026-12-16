@@ -12,7 +12,8 @@ export default function Sidebar({
   criteria,
   setCriteria,
   availableCriteria,
-  setAvailableCriteria,
+  onCriteriaChange,
+  onCriteriaCreated,
 }) {
   const [isModalOpen, setModalOpen] = useState(false);
   const protectedFields = [
@@ -35,19 +36,12 @@ export default function Sidebar({
 
   const handleDeleteField = async (field) => {
     try {
-      const res = await fetch("/api/action/updateMany", {
-        method: "POST",
-        body: JSON.stringify({
-          collection: "dataset",
-          filter: {}, // Apply to all documents
-          update: { $unset: { [field]: "" } },
-        }),
-        headers: { "Content-Type": "application/json" },
+      const res = await fetch(`/api/criteria/${encodeURIComponent(field)}`, {
+        method: "DELETE",
       });
 
       if (res.ok) {
-        setAvailableCriteria(availableCriteria.filter((c) => c !== field));
-        setCriteria(criteria.filter((c) => c !== field));
+        await onCriteriaChange();
       } else {
         console.error("Failed to remove field:", field);
       }
@@ -114,7 +108,7 @@ export default function Sidebar({
         <CriteriaGenerator
           isOpen={isModalOpen}
           onClose={() => setModalOpen(false)}
-          setAvailableCriteria={setAvailableCriteria}
+          onCriteriaCreated={onCriteriaCreated || onCriteriaChange}
         />
       )}
     </div>

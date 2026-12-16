@@ -1,9 +1,21 @@
+export function getCriterionValue(item, criterion) {
+  const nestedValue = item?.inventoryOptimization?.[criterion];
+  if (typeof nestedValue === "number" && Number.isFinite(nestedValue)) {
+    return nestedValue;
+  }
+  const topLevelValue = item?.[criterion];
+  if (typeof topLevelValue === "number" && Number.isFinite(topLevelValue)) {
+    return topLevelValue;
+  }
+  return 0;
+}
+
 export function normalizeData(data, criteria) {
   const minMaxValues = {};
 
   // Compute min and max for each criterion
   criteria.forEach((c) => {
-    const values = data.map((item) => item[c] || 0);
+    const values = data.map((item) => getCriterionValue(item, c));
     minMaxValues[c] = {
       min: Math.min(...values),
       max: Math.max(...values),
@@ -15,7 +27,8 @@ export function normalizeData(data, criteria) {
     const normalizedItem = {};
     criteria.forEach((c) => {
       const { min, max } = minMaxValues[c];
-      normalizedItem[c] = max !== min ? (item[c] - min) / (max - min) : 0;
+      const value = getCriterionValue(item, c);
+      normalizedItem[c] = max !== min ? (value - min) / (max - min) : 0;
     });
     return { productId: item.productId, normalized: normalizedItem };
   });

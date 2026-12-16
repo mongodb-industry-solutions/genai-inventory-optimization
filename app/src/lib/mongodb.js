@@ -56,9 +56,11 @@ export async function closeMongoClient() {
 export async function vectorSearch(criteriaEmbedding, productId) {
   try {
     const { DATABASE_NAME } = loadMongoEnv();
+    const notesCollectionName =
+      process.env.NOTES_COLLECTION?.trim() || "reviews";
     const client = await getMongoClientPromise();
     const db = client.db(DATABASE_NAME);
-    const reviewsCollection = db.collection("reviews");
+    const reviewsCollection = db.collection(notesCollectionName);
 
     const relevantReviews = await reviewsCollection
       .aggregate([
@@ -78,6 +80,11 @@ export async function vectorSearch(criteriaEmbedding, productId) {
             score: 1,
             title: 1,
             message: 1,
+            headline: 1,
+            summary: 1,
+            category: 1,
+            siteId: 1,
+            publishedAt: 1,
           },
         },
       ])
