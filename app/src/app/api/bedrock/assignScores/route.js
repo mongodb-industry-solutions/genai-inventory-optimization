@@ -25,29 +25,12 @@ export async function POST(req) {
 
     // Step 3: Process each product in parallel
     const scoreEntries = await Promise.all(
-      products.map(async (product) => {
+      products.map(async (productProfile) => {
         try {
-          const { _id, inventoryOptimization, ...coreFields } = product;
-          void _id;
-          const baselineMetrics =
-            inventoryOptimization && typeof inventoryOptimization === "object"
-              ? Object.fromEntries(
-                  [
-                    "annualDollarUsage",
-                    "averageUnitCost",
-                    "totalAnnualUsage",
-                    "leadTime",
-                  ]
-                    .filter((k) => k in inventoryOptimization)
-                    .map((k) => [k, inventoryOptimization[k]])
-                )
-              : {};
-          const productProfile = { ...coreFields, ...baselineMetrics };
-
           // Step 3.1: Perform vector search to find top N relevant field notes / reviews
           const context = await getScoringContext(
             criteriaEmbedding,
-            product.productId,
+            productProfile.productId,
             productProfile
           );
 
@@ -57,10 +40,10 @@ export async function POST(req) {
             context
           );
 
-          return [product.productId, criteriaScore];
+          return [productProfile.productId, criteriaScore];
         } catch (error) {
           console.error(
-            `Error processing product ${product.productId}:`,
+            `Error processing product ${productProfile.productId}:`,
             error
           );
           return null;
@@ -72,7 +55,7 @@ export async function POST(req) {
       scoreEntries.filter((entry) => entry !== null)
     );
 
-    // Step 4: Persist custom criteria scores under core product.inventoryOptimization (or fallback dataset)
+    // Step 4: Persist custom criteria scores in the demo database (never writes to core DB)
     await saveCriteriaScores(criteriaField, scoresByProductId, source);
 
     return NextResponse.json({

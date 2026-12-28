@@ -26,34 +26,19 @@ export default function HomePage() {
       const data = await res.json();
       setProducts(data);
 
-      // Discover numeric criteria from inventoryOptimization (and top-level
-      // fields for fallback/transition docs) while keeping master metadata out of the sidebar.
+      // Only expose numeric attributes as toggleable MCIC criteria so master
+      // metadata fields (name, ndc, gtin, storage, etc.) stay out of the sidebar.
       const numericFields = [
         ...new Set(
-          data.flatMap((doc) => {
-            const nested =
-              doc.inventoryOptimization &&
-              typeof doc.inventoryOptimization === "object" &&
-              !Array.isArray(doc.inventoryOptimization)
-                ? Object.keys(doc.inventoryOptimization).filter(
-                    (field) =>
-                      field !== "_id" &&
-                      field !== "productId" &&
-                      typeof doc.inventoryOptimization[field] === "number" &&
-                      Number.isFinite(doc.inventoryOptimization[field])
-                  )
-                : [];
-
-            const topLevel = Object.keys(doc).filter(
+          data.flatMap((doc) =>
+            Object.keys(doc).filter(
               (field) =>
                 field !== "_id" &&
                 field !== "productId" &&
                 typeof doc[field] === "number" &&
                 Number.isFinite(doc[field])
-            );
-
-            return [...topLevel, ...nested];
-          })
+            )
+          )
         ),
       ];
 
@@ -75,18 +60,6 @@ export default function HomePage() {
           prev.map((doc) => {
             const score = scores[doc.productId];
             if (typeof score !== "number") return doc;
-            if (
-              doc.inventoryOptimization &&
-              typeof doc.inventoryOptimization === "object"
-            ) {
-              return {
-                ...doc,
-                inventoryOptimization: {
-                  ...doc.inventoryOptimization,
-                  [criteriaField]: score,
-                },
-              };
-            }
             return { ...doc, [criteriaField]: score };
           })
         );

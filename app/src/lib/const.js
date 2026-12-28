@@ -49,8 +49,8 @@ export const TALK_TRACK = [
       {
         heading: "Shared Data Layer Across Demos",
         body: [
-          "Core product master data (productId, name, NDC, GTIN, storage) and this demo's namespaced criteria live on the shared core catalog (scm_core_dev.product under the inventoryOptimization subdocument), with automatic fallback to this demo's dataset collection if the core database is unavailable.",
-          "AI-generated criteria scores are saved strictly inside product.inventoryOptimization so top-level master product fields remain untouched across all demos.",
+          "Core product master data (productId, name, NDC, GTIN, storage) is read strictly read-only from the shared core catalog (scm_core_dev.product), with automatic fallback to this demo's dataset collection if the core database is unavailable.",
+          "Inventory criteria attributes (baseline metrics and AI-generated criteria scores) are stored in this demo's own database (criteria_scores) keyed by productId and merged in the application's unified data layer—so the shared core is never mutated.",
         ],
       },
     ],
@@ -71,7 +71,7 @@ export const TALK_TRACK = [
       {
         heading: " ",
         body: [
-          "A unified data layer reads master product records and nested inventoryOptimization criteria from the shared core catalog (with automatic fallback to the local dataset collection).",
+          "A unified data layer reads master product records from the shared core catalog (read-only, with fallback to the local dataset collection) and merges them with criteria attributes stored in this demo's criteria_scores collection.",
           "Vector embeddings for unstructured service notes and reviews are stored directly in MongoDB, enabling fast and accurate semantic search.",
           "MongoDB Atlas Vector Search retrieves relevant context per productId based on the generated criteria definitions.",
           "The frontend and workflows are built using Next.js to deliver a seamless and responsive user experience.",

@@ -101,10 +101,7 @@ export default function DataTable({ products, criteria }) {
   const sortData = (data, results, config) => {
     const getSortValue = (item, key) => {
       if (key === "class") return results[item.productId]?.currentClass || "";
-      if (key === "productId" || key === "weightedScore") {
-        return item[key] ?? "";
-      }
-      return item.inventoryOptimization?.[key] ?? item[key] ?? "";
+      return item[key] ?? "";
     };
 
     return [...data].sort((a, b) => {
@@ -145,7 +142,7 @@ export default function DataTable({ products, criteria }) {
       },
       ...criteria.map((c) => ({
         id: c,
-        accessorFn: (row) => row.inventoryOptimization?.[c] ?? row[c],
+        accessorKey: c,
         header: c,
         enableSorting: false,
       })),
