@@ -34,6 +34,7 @@ export default function CriteriaGenerator({
   const [loading, setLoading] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [loadingDots, setLoadingDots] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
   const [availableSources] = useState([
     "Sales",
     "Inventory",
@@ -56,6 +57,7 @@ export default function CriteriaGenerator({
 
   const handleAutofill = async () => {
     setLoading(true);
+    setErrorMessage("");
     setCriteriaName("");
     setCriteriaDefinition("");
     try {
@@ -80,6 +82,7 @@ export default function CriteriaGenerator({
 
   const handleGenerateCriteria = async () => {
     setIsGenerating(true);
+    setErrorMessage("");
     const words = criteriaName
       .replace(/[^a-zA-Z0-9\s]/g, " ")
       .trim()
@@ -103,12 +106,15 @@ export default function CriteriaGenerator({
         }),
       });
 
-      if (!response.ok) throw new Error("Failed to generate criteria");
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(result.error || "Failed to generate criteria");
+      }
       await onCriteriaCreated(result);
       onClose();
     } catch (error) {
       console.error("Error generating criteria:", error);
+      setErrorMessage(error.message || "Failed to generate criteria");
     } finally {
       setIsGenerating(false);
     }
@@ -165,9 +171,14 @@ export default function CriteriaGenerator({
           <TextInput
             label="Criteria Name"
             value={loading ? loadingDots : criteriaName}
-            onChange={(e) => setCriteriaName(e.target.value)}
+            onChange={(e) => {
+              setCriteriaName(e.target.value);
+              if (errorMessage) setErrorMessage("");
+            }}
             disabled={loading}
             sizeVariant={"default"}
+            state={errorMessage ? "error" : "none"}
+            errorMessage={errorMessage}
             className={styles.criteriaName}
           />
 

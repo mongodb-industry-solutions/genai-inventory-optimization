@@ -42,6 +42,12 @@ function loadDataLayerEnv() {
   };
 }
 
+const FORBIDDEN_FIELD_NAMES = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
 function validateCriteriaField(field) {
   if (typeof field !== "string" || !field.trim()) {
     throw new DataLayerValidationError("Criteria field name is required.");
@@ -51,7 +57,8 @@ function validateCriteriaField(field) {
   if (
     normalized.startsWith("$") ||
     normalized.includes(".") ||
-    normalized.includes("\0")
+    normalized.includes("\0") ||
+    FORBIDDEN_FIELD_NAMES.has(normalized)
   ) {
     throw new DataLayerValidationError(
       `Invalid criteria field name: "${normalized}".`
@@ -64,6 +71,26 @@ function validateCriteriaField(field) {
     );
   }
 
+  return normalized;
+}
+
+function collectCoreFieldNames(coreProducts) {
+  const fieldNames = new Set();
+  for (const product of coreProducts || []) {
+    for (const key of Object.keys(product)) {
+      fieldNames.add(key);
+    }
+  }
+  return fieldNames;
+}
+
+export function validateCriteriaFieldForWrite(field, coreFieldNames = null) {
+  const normalized = validateCriteriaField(field);
+  if (coreFieldNames instanceof Set && coreFieldNames.has(normalized)) {
+    throw new DataLayerValidationError(
+      `Field "${normalized}" belongs to the read-only core product catalog and cannot be used as a criteria name.`
+    );
+  }
   return normalized;
 }
 
@@ -133,7 +160,7 @@ export async function getProducts() {
     // Never let demo-managed criteria attributes overwrite read-only core fields
     const safeScores = {};
     for (const [key, value] of Object.entries(extraScores)) {
-      if (!(key in product)) {
+      if (!Object.prototype.hasOwnProperty.call(product, key)) {
         safeScores[key] = value;
       }
     }
@@ -175,6 +202,7 @@ export async function getProductIds() {
       source: "core",
       products: productProfiles,
       productIds: validProducts.map((p) => p.productId),
+      coreFieldNames: collectCoreFieldNames(coreProducts),
     };
   }
 
@@ -202,6 +230,7 @@ export async function getProductIds() {
     source: "fallback",
     products: productProfiles,
     productIds: validDocs.map((d) => d.productId),
+    coreFieldNames: null,
   };
 }
 
@@ -220,17 +249,33 @@ export async function getScoringContext(
 export async function saveCriteriaScores(
   criteriaField,
   scoresByProductId,
-  source
+  source,
+  coreFieldNames = null
 ) {
-  const field = validateCriteriaField(criteriaField);
   const env = loadDataLayerEnv();
   const client = await getMongoClientPromise();
   const demoDb = client.db(env.databaseName);
 
-  const effectiveSource =
-    source === "core" || source === "fallback"
-      ? source
-      : (await loadCoreProducts(client, env)).source;
+  let effectiveSource =
+    source === "core" || source === "fallback" ? source : null;
+  let resolvedCoreFieldNames =
+    coreFieldNames instanceof Set ? coreFieldNames : null;
+
+  if (
+    !effectiveSource ||
+    (effectiveSource === "core" && !resolvedCoreFieldNames)
+  ) {
+    const coreResult = await loadCoreProducts(client, env);
+    effectiveSource = coreResult.source;
+    if (coreResult.source === "core") {
+      resolvedCoreFieldNames = collectCoreFieldNames(coreResult.products);
+    }
+  }
+
+  const field = validateCriteriaFieldForWrite(
+    criteriaField,
+    effectiveSource === "core" ? resolvedCoreFieldNames : null
+  );
 
   const entries = Object.entries(scoresByProductId || {}).filter(
     ([productId, score]) => Boolean(productId) && typeof score === "number"
@@ -269,8 +314,8 @@ export async function deleteCriteriaField(criteriaField) {
   );
 
   if (source === "core") {
-    const isCoreAttribute = coreProducts.some((product) => field in product);
-    if (isCoreAttribute) {
+    const coreFieldNames = collectCoreFieldNames(coreProducts);
+    if (coreFieldNames.has(field)) {
       throw new DataLayerValidationError(
         `Field "${field}" belongs to the read-only core product catalog and cannot be deleted.`
       );

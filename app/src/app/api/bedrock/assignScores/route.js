@@ -3,6 +3,7 @@ import {
   getProductIds,
   getScoringContext,
   saveCriteriaScores,
+  validateCriteriaFieldForWrite,
 } from "@/lib/dataLayer";
 import { generateEmbedding, getCriteriaScore } from "@/lib/bedrock";
 
@@ -18,7 +19,13 @@ export async function POST(req) {
     }
 
     // Step 1: Fetch all products via the unified Data Layer (core-first with fallback)
-    const { source, products } = await getProductIds();
+    const { source, products, coreFieldNames } = await getProductIds();
+
+    // Validate the criteria field name before running Bedrock embeddings/scoring
+    const normalizedCriteriaField = validateCriteriaFieldForWrite(
+      criteriaField,
+      coreFieldNames
+    );
 
     // Step 2: Generate embedding for the criteria definition
     const criteriaEmbedding = await generateEmbedding(criteriaDefinition);
@@ -56,11 +63,16 @@ export async function POST(req) {
     );
 
     // Step 4: Persist custom criteria scores in the demo database (never writes to core DB)
-    await saveCriteriaScores(criteriaField, scoresByProductId, source);
+    await saveCriteriaScores(
+      normalizedCriteriaField,
+      scoresByProductId,
+      source,
+      coreFieldNames
+    );
 
     return NextResponse.json({
       message: "Criteria scores updated successfully!",
-      criteriaField,
+      criteriaField: normalizedCriteriaField,
       scores: scoresByProductId,
     });
   } catch (error) {
