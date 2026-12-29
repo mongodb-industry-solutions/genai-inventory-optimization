@@ -1,13 +1,6 @@
 export function getCriterionValue(item, criterion) {
-  const nestedValue = item?.inventoryOptimization?.[criterion];
-  if (typeof nestedValue === "number" && Number.isFinite(nestedValue)) {
-    return nestedValue;
-  }
-  const topLevelValue = item?.[criterion];
-  if (typeof topLevelValue === "number" && Number.isFinite(topLevelValue)) {
-    return topLevelValue;
-  }
-  return 0;
+  const value = item?.[criterion];
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
 export function normalizeData(data, criteria) {

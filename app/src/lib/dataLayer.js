@@ -3,12 +3,18 @@ import getMongoClientPromise, { vectorSearch } from "@/lib/mongodb";
 export const PROTECTED_FIELDS = new Set([
   "_id",
   "productId",
-  "inventoryOptimization",
   "annualDollarUsage",
   "averageUnitCost",
   "totalAnnualUsage",
   "leadTime",
 ]);
+
+const BASELINE_CRITERIA_FIELDS = [
+  "annualDollarUsage",
+  "averageUnitCost",
+  "totalAnnualUsage",
+  "leadTime",
+];
 
 class DataLayerValidationError extends Error {
   constructor(message) {
@@ -29,12 +35,18 @@ function loadDataLayerEnv() {
     coreDatabaseName: process.env.CORE_DATABASE_NAME?.trim() || null,
     coreProductsCollection:
       process.env.CORE_PRODUCTS_COLLECTION?.trim() || "product",
-    coreCriteriaField:
-      process.env.CORE_CRITERIA_FIELD?.trim() || "inventoryOptimization",
+    criteriaScoresCollection:
+      process.env.CRITERIA_SCORES_COLLECTION?.trim() || "criteria_scores",
     fallbackDatasetCollection:
       process.env.FALLBACK_DATASET_COLLECTION?.trim() || "dataset",
   };
 }
+
+const FORBIDDEN_FIELD_NAMES = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
 
 function validateCriteriaField(field) {
   if (typeof field !== "string" || !field.trim()) {
@@ -45,7 +57,8 @@ function validateCriteriaField(field) {
   if (
     normalized.startsWith("$") ||
     normalized.includes(".") ||
-    normalized.includes("\0")
+    normalized.includes("\0") ||
+    FORBIDDEN_FIELD_NAMES.has(normalized)
   ) {
     throw new DataLayerValidationError(
       `Invalid criteria field name: "${normalized}".`
@@ -58,6 +71,26 @@ function validateCriteriaField(field) {
     );
   }
 
+  return normalized;
+}
+
+function collectCoreFieldNames(coreProducts) {
+  const fieldNames = new Set();
+  for (const product of coreProducts || []) {
+    for (const key of Object.keys(product)) {
+      fieldNames.add(key);
+    }
+  }
+  return fieldNames;
+}
+
+export function validateCriteriaFieldForWrite(field, coreFieldNames = null) {
+  const normalized = validateCriteriaField(field);
+  if (coreFieldNames instanceof Set && coreFieldNames.has(normalized)) {
+    throw new DataLayerValidationError(
+      `Field "${normalized}" belongs to the read-only core product catalog and cannot be used as a criteria name.`
+    );
+  }
   return normalized;
 }
 
@@ -90,51 +123,114 @@ async function loadCoreProducts(client, env) {
   }
 }
 
+function buildScoresByProductId(scoreDocs) {
+  const scoresByProductId = new Map();
+  for (const doc of scoreDocs) {
+    if (!doc.productId) continue;
+    const { _id, productId, ...criteriaAttrs } = doc;
+    void _id;
+    scoresByProductId.set(productId, criteriaAttrs);
+  }
+  return scoresByProductId;
+}
+
 export async function getProducts() {
   const env = loadDataLayerEnv();
   const client = await getMongoClientPromise();
+  const demoDb = client.db(env.databaseName);
   const { source, products: coreProducts } = await loadCoreProducts(
     client,
     env
   );
 
-  if (source === "core") {
-    return coreProducts;
+  if (source === "fallback") {
+    return demoDb.collection(env.fallbackDatasetCollection).find({}).toArray();
   }
 
-  return client
-    .db(env.databaseName)
-    .collection(env.fallbackDatasetCollection)
+  const scoreDocs = await demoDb
+    .collection(env.criteriaScoresCollection)
     .find({})
     .toArray();
+  const scoresByProductId = buildScoresByProductId(scoreDocs);
+
+  return coreProducts.map((product) => {
+    const extraScores = scoresByProductId.get(product.productId);
+    if (!extraScores) return product;
+
+    // Never let demo-managed criteria attributes overwrite read-only core fields
+    const safeScores = {};
+    for (const [key, value] of Object.entries(extraScores)) {
+      if (!Object.prototype.hasOwnProperty.call(product, key)) {
+        safeScores[key] = value;
+      }
+    }
+
+    return { ...product, ...safeScores };
+  });
 }
 
 export async function getProductIds() {
   const env = loadDataLayerEnv();
   const client = await getMongoClientPromise();
+  const demoDb = client.db(env.databaseName);
   const { source, products: coreProducts } = await loadCoreProducts(
     client,
     env
   );
 
   if (source === "core") {
+    const scoreDocs = await demoDb
+      .collection(env.criteriaScoresCollection)
+      .find({})
+      .toArray();
+    const scoresByProductId = buildScoresByProductId(scoreDocs);
+
+    const validProducts = coreProducts.filter((p) => Boolean(p.productId));
+    const productProfiles = validProducts.map((product) => {
+      const { _id, ...coreFields } = product;
+      void _id;
+      const extraScores = scoresByProductId.get(product.productId) || {};
+      const baselineMetrics = Object.fromEntries(
+        BASELINE_CRITERIA_FIELDS.filter(
+          (k) => !(k in coreFields) && typeof extraScores[k] === "number"
+        ).map((k) => [k, extraScores[k]])
+      );
+      return { ...coreFields, ...baselineMetrics };
+    });
+
     return {
       source: "core",
-      products: coreProducts.filter((p) => Boolean(p.productId)),
-      productIds: coreProducts.map((p) => p.productId).filter(Boolean),
+      products: productProfiles,
+      productIds: validProducts.map((p) => p.productId),
+      coreFieldNames: collectCoreFieldNames(coreProducts),
     };
   }
 
-  const docs = await client
-    .db(env.databaseName)
+  const docs = await demoDb
     .collection(env.fallbackDatasetCollection)
     .find({})
     .toArray();
 
+  const validDocs = docs.filter((d) => Boolean(d.productId));
+  const productProfiles = validDocs.map((doc) => {
+    const profile = {};
+    for (const [key, value] of Object.entries(doc)) {
+      if (key === "_id") continue;
+      if (
+        BASELINE_CRITERIA_FIELDS.includes(key) ||
+        typeof value !== "number"
+      ) {
+        profile[key] = value;
+      }
+    }
+    return profile;
+  });
+
   return {
     source: "fallback",
-    products: docs.filter((d) => Boolean(d.productId)),
-    productIds: docs.map((d) => d.productId).filter(Boolean),
+    products: productProfiles,
+    productIds: validDocs.map((d) => d.productId),
+    coreFieldNames: null,
   };
 }
 
@@ -153,16 +249,33 @@ export async function getScoringContext(
 export async function saveCriteriaScores(
   criteriaField,
   scoresByProductId,
-  source
+  source,
+  coreFieldNames = null
 ) {
-  const field = validateCriteriaField(criteriaField);
   const env = loadDataLayerEnv();
   const client = await getMongoClientPromise();
+  const demoDb = client.db(env.databaseName);
 
-  const effectiveSource =
-    source === "core" || source === "fallback"
-      ? source
-      : (await loadCoreProducts(client, env)).source;
+  let effectiveSource =
+    source === "core" || source === "fallback" ? source : null;
+  let resolvedCoreFieldNames =
+    coreFieldNames instanceof Set ? coreFieldNames : null;
+
+  if (
+    !effectiveSource ||
+    (effectiveSource === "core" && !resolvedCoreFieldNames)
+  ) {
+    const coreResult = await loadCoreProducts(client, env);
+    effectiveSource = coreResult.source;
+    if (coreResult.source === "core") {
+      resolvedCoreFieldNames = collectCoreFieldNames(coreResult.products);
+    }
+  }
+
+  const field = validateCriteriaFieldForWrite(
+    criteriaField,
+    effectiveSource === "core" ? resolvedCoreFieldNames : null
+  );
 
   const entries = Object.entries(scoresByProductId || {}).filter(
     ([productId, score]) => Boolean(productId) && typeof score === "number"
@@ -172,55 +285,48 @@ export async function saveCriteriaScores(
     return { matchedCount: 0, modifiedCount: 0, upsertedCount: 0 };
   }
 
-  if (effectiveSource === "core" && env.coreDatabaseName) {
-    // Write strictly inside the namespaced nested subdocument on existing core products
-    const nestedPath = `${env.coreCriteriaField}.${field}`;
-    const bulkOperations = entries.map(([productId, score]) => ({
-      updateOne: {
-        filter: { productId },
-        update: { $set: { [nestedPath]: score } },
-        upsert: false,
-      },
-    }));
-
-    return client
-      .db(env.coreDatabaseName)
-      .collection(env.coreProductsCollection)
-      .bulkWrite(bulkOperations);
-  }
+  // Strictly write to the demo database; never mutate CORE_DATABASE_NAME
+  const targetCollectionName =
+    effectiveSource === "core"
+      ? env.criteriaScoresCollection
+      : env.fallbackDatasetCollection;
 
   const bulkOperations = entries.map(([productId, score]) => ({
     updateOne: {
       filter: { productId },
       update: { $set: { [field]: score } },
-      upsert: false,
+      upsert: effectiveSource === "core",
     },
   }));
 
-  return client
-    .db(env.databaseName)
-    .collection(env.fallbackDatasetCollection)
-    .bulkWrite(bulkOperations);
+  return demoDb.collection(targetCollectionName).bulkWrite(bulkOperations);
 }
 
 export async function deleteCriteriaField(criteriaField) {
   const field = validateCriteriaField(criteriaField);
   const env = loadDataLayerEnv();
   const client = await getMongoClientPromise();
+  const demoDb = client.db(env.databaseName);
 
-  const { source } = await loadCoreProducts(client, env);
+  const { source, products: coreProducts } = await loadCoreProducts(
+    client,
+    env
+  );
 
-  if (source === "core" && env.coreDatabaseName) {
-    // Only unset fields inside the namespaced nested subdocument; never touch top-level core fields
-    const nestedPath = `${env.coreCriteriaField}.${field}`;
-    return client
-      .db(env.coreDatabaseName)
-      .collection(env.coreProductsCollection)
-      .updateMany({}, { $unset: { [nestedPath]: "" } });
+  if (source === "core") {
+    const coreFieldNames = collectCoreFieldNames(coreProducts);
+    if (coreFieldNames.has(field)) {
+      throw new DataLayerValidationError(
+        `Field "${field}" belongs to the read-only core product catalog and cannot be deleted.`
+      );
+    }
+
+    return demoDb
+      .collection(env.criteriaScoresCollection)
+      .updateMany({}, { $unset: { [field]: "" } });
   }
 
-  return client
-    .db(env.databaseName)
+  return demoDb
     .collection(env.fallbackDatasetCollection)
     .updateMany({}, { $unset: { [field]: "" } });
 }

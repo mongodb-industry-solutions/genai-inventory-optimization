@@ -3,6 +3,7 @@ import {
   getProductIds,
   getScoringContext,
   saveCriteriaScores,
+  validateCriteriaFieldForWrite,
 } from "@/lib/dataLayer";
 import { generateEmbedding, getCriteriaScore } from "@/lib/bedrock";
 
@@ -18,36 +19,25 @@ export async function POST(req) {
     }
 
     // Step 1: Fetch all products via the unified Data Layer (core-first with fallback)
-    const { source, products } = await getProductIds();
+    const { source, products, coreFieldNames } = await getProductIds();
+
+    // Validate the criteria field name before running Bedrock embeddings/scoring
+    const normalizedCriteriaField = validateCriteriaFieldForWrite(
+      criteriaField,
+      coreFieldNames
+    );
 
     // Step 2: Generate embedding for the criteria definition
     const criteriaEmbedding = await generateEmbedding(criteriaDefinition);
 
     // Step 3: Process each product in parallel
     const scoreEntries = await Promise.all(
-      products.map(async (product) => {
+      products.map(async (productProfile) => {
         try {
-          const { _id, inventoryOptimization, ...coreFields } = product;
-          void _id;
-          const baselineMetrics =
-            inventoryOptimization && typeof inventoryOptimization === "object"
-              ? Object.fromEntries(
-                  [
-                    "annualDollarUsage",
-                    "averageUnitCost",
-                    "totalAnnualUsage",
-                    "leadTime",
-                  ]
-                    .filter((k) => k in inventoryOptimization)
-                    .map((k) => [k, inventoryOptimization[k]])
-                )
-              : {};
-          const productProfile = { ...coreFields, ...baselineMetrics };
-
           // Step 3.1: Perform vector search to find top N relevant field notes / reviews
           const context = await getScoringContext(
             criteriaEmbedding,
-            product.productId,
+            productProfile.productId,
             productProfile
           );
 
@@ -57,10 +47,10 @@ export async function POST(req) {
             context
           );
 
-          return [product.productId, criteriaScore];
+          return [productProfile.productId, criteriaScore];
         } catch (error) {
           console.error(
-            `Error processing product ${product.productId}:`,
+            `Error processing product ${productProfile.productId}:`,
             error
           );
           return null;
@@ -72,12 +62,17 @@ export async function POST(req) {
       scoreEntries.filter((entry) => entry !== null)
     );
 
-    // Step 4: Persist custom criteria scores under core product.inventoryOptimization (or fallback dataset)
-    await saveCriteriaScores(criteriaField, scoresByProductId, source);
+    // Step 4: Persist custom criteria scores in the demo database (never writes to core DB)
+    await saveCriteriaScores(
+      normalizedCriteriaField,
+      scoresByProductId,
+      source,
+      coreFieldNames
+    );
 
     return NextResponse.json({
       message: "Criteria scores updated successfully!",
-      criteriaField,
+      criteriaField: normalizedCriteriaField,
       scores: scoresByProductId,
     });
   } catch (error) {
